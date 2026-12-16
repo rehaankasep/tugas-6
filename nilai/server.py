@@ -26,7 +26,7 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         if self.path == "/api/nilai":
-            contract_code = int(os.environ.get("NILAI_CONTRACT_CODE", "400"))
+            contract_code = int(os.environ.get("NILAI_CONTRACT_CODE", "422"))
             body = json.dumps({
                 "service": "nilai",
                 "error": "input tidak valid",
