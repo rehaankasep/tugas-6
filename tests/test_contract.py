@@ -34,15 +34,16 @@ class TestContractServices(unittest.TestCase):
         )
         try:
             time.sleep(0.4)
-            try:
-                urllib.request.urlopen(f"http://127.0.0.1:{NILAI_PORT}/api/nilai", timeout=3)
-                self.fail("Seharusnya mengembalikan HTTP 422, tetapi malah 200")
-            except urllib.error.HTTPError as err:
-                self.assertEqual(
-                    err.code,
-                    422,
-                    f"Kontrak /nilai dilanggar: HTTP {err.code} != 422",
-                )
+            for path in ("/nilai", "/api/nilai"):
+                try:
+                    urllib.request.urlopen(f"http://127.0.0.1:{NILAI_PORT}{path}", timeout=3)
+                    self.fail(f"Endpoint {path} seharusnya mengembalikan HTTP 422, tetapi malah 200")
+                except urllib.error.HTTPError as err:
+                    self.assertEqual(
+                        err.code,
+                        422,
+                        f"Kontrak {path} dilanggar: HTTP {err.code} != 422",
+                    )
         finally:
             proc.terminate()
             proc.wait(timeout=3)

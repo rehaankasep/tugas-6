@@ -25,10 +25,11 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(body)
             return
 
-        if self.path == "/api/nilai":
+        if self.path in ("/nilai", "/api/nilai"):
             contract_code = int(os.environ.get("NILAI_CONTRACT_CODE", "422"))
             body = json.dumps({
                 "service": "nilai",
+                "endpoint": self.path,
                 "error": "input tidak valid",
                 "status_code": contract_code,
             }).encode()

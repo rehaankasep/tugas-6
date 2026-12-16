@@ -54,3 +54,28 @@ jobs:
 
           docker build -t "ghcr.io/${OWNER}/nilai:${SHA}" -f nilai/Dockerfile .
           docker push "ghcr.io/${OWNER}/nilai:${SHA}"
+
+  terapkan:
+    needs: [uji, bangun]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    env:
+      OWNER_LOWER: ${{ github.repository_owner }}
+      SHA: ${{ github.sha }}
+    steps:
+      - name: Checkout kode
+        uses: actions/checkout@v4
+
+      - name: Terapkan layanan nilai lalu kuis via SSH pengguna deploy (atau validasi compose)
+        run: |
+          OWNER=$(echo "$OWNER_LOWER" | tr '[:upper:]' '[:lower:]')
+          if [ -n "${{ secrets.SSH_HOST }}" ] && [ -n "${{ secrets.SSH_USER }}" ] && [ -n "${{ secrets.SSH_KEY }}" ]; then
+            mkdir -p ~/.ssh && chmod 700 ~/.ssh
+            printf '%s\n' "${{ secrets.SSH_KEY }}" > ~/.ssh/id_ed25519
+            chmod 600 ~/.ssh/id_ed25519
+            ssh -o StrictHostKeyChecking=accept-new -i ~/.ssh/id_ed25519 "${{ secrets.SSH_USER }}@${{ secrets.SSH_HOST }}" \
+              "mkdir -p ~/tugas-6 && GHCR_OWNER='ghcr.io/${OWNER}' IMAGE_TAG='${SHA}' docker compose up -d nilai && GHCR_OWNER='ghcr.io/${OWNER}' IMAGE_TAG='${SHA}' docker compose up -d kuis"
+          else
+            GHCR_OWNER="ghcr.io/${OWNER}" IMAGE_TAG="${SHA}" docker compose config -q
+            echo "Urutan rilis tervalidasi: nilai -> kuis (set SSH_HOST, SSH_USER, SSH_KEY di GitHub Secrets untuk eksekusi SSH langsung)."
+          fi
