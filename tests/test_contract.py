@@ -1,4 +1,3 @@
-import json
 import os
 import subprocess
 import time
@@ -11,7 +10,7 @@ NILAI_PORT = int(os.environ.get("TEST_NILAI_PORT", "18082"))
 
 
 class TestContractServices(unittest.TestCase):
-    def test_kuis_health_dan_quiz_ok(self):
+    def test_kuis_health_ok(self):
         proc = subprocess.Popen(
             ["python3", "app/server.py"],
             env={**os.environ, "PORT": str(KUIS_PORT), "SLOT_NAME": "biru", "APP_VERSION": "v1.0.0"},
