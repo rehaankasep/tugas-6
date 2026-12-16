@@ -1,0 +1,47 @@
+---
+- name: Baseline konfigurasi server Tugas-6
+  hosts: vps
+  become: true
+  vars:
+    deploy_user: deploy
+    app_dir: /opt/kuis
+    nginx_conf_path: /etc/nginx/conf.d/kuis-slot.conf
+
+  tasks:
+    - name: Pastikan paket dasar dan Nginx terpasang
+      ansible.builtin.apt:
+        name:
+          - ca-certificates
+          - curl
+          - nginx
+        state: present
+        update_cache: true
+
+    - name: Buat user deploy dengan hak minimal (idempoten)
+      ansible.builtin.user:
+        name: "{{ deploy_user }}"
+        shell: /bin/bash
+        create_home: true
+        state: present
+
+    - name: Buat direktori aplikasi untuk layanan kuis
+      ansible.builtin.file:
+        path: "{{ app_dir }}"
+        state: directory
+        owner: "{{ deploy_user }}"
+        group: "{{ deploy_user }}"
+        mode: "0755"
+
+    - name: Terapkan konfigurasi slot Nginx (sumber kebenaran di repo)
+      ansible.builtin.copy:
+        dest: "{{ nginx_conf_path }}"
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          server {
+              listen 127.0.0.1:8080;
+              location / {
+                  return 200 "kuis-biru aktif\n";
+              }
+          }
