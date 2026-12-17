@@ -25,6 +25,9 @@ jobs:
       - name: Jalankan uji kontrak layanan kuis dan nilai
         run: python3 -m unittest discover -s tests -v
 
+      - name: Pindai pola rahasia pada berkas ter-track
+        run: bash scripts/cek_rahasia.sh
+
   bangun:
     needs: uji
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
@@ -59,23 +62,49 @@ jobs:
     needs: [uji, bangun]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
     env:
       OWNER_LOWER: ${{ github.repository_owner }}
       SHA: ${{ github.sha }}
+      SSH_HOST: ${{ secrets.SSH_HOST }}
+      SSH_USER: ${{ secrets.SSH_USER }}
+      SSH_KEY: ${{ secrets.SSH_KEY }}
+      GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - name: Checkout kode
         uses: actions/checkout@v4
 
-      - name: Terapkan layanan nilai lalu kuis via SSH pengguna deploy (atau validasi compose)
+      - name: Terapkan layanan nilai lalu kuis dan verifikasi /health
         run: |
+          set -euo pipefail
           OWNER=$(echo "$OWNER_LOWER" | tr '[:upper:]' '[:lower:]')
-          if [ -n "${{ secrets.SSH_HOST }}" ] && [ -n "${{ secrets.SSH_USER }}" ] && [ -n "${{ secrets.SSH_KEY }}" ]; then
-            mkdir -p ~/.ssh && chmod 700 ~/.ssh
-            printf '%s\n' "${{ secrets.SSH_KEY }}" > ~/.ssh/id_ed25519
-            chmod 600 ~/.ssh/id_ed25519
-            ssh -o StrictHostKeyChecking=accept-new -i ~/.ssh/id_ed25519 "${{ secrets.SSH_USER }}@${{ secrets.SSH_HOST }}" \
-              "mkdir -p ~/tugas-6 && GHCR_OWNER='ghcr.io/${OWNER}' IMAGE_TAG='${SHA}' docker compose up -d nilai && GHCR_OWNER='ghcr.io/${OWNER}' IMAGE_TAG='${SHA}' docker compose up -d kuis"
+          export GHCR_OWNER="ghcr.io/${OWNER}" IMAGE_TAG="${SHA}"
+
+          if [ -n "$SSH_HOST" ] && [ -n "$SSH_USER" ] && [ -n "$SSH_KEY" ]; then
+            echo "Mode penerapan: SSH ke server"
+            install -m 700 -d ~/.ssh
+            (umask 077; printf '%s\n' "$SSH_KEY" > ~/.ssh/id_ed25519)
+            SSH_OPTS=(-o StrictHostKeyChecking=accept-new -i ~/.ssh/id_ed25519)
+            TUJUAN="${SSH_USER}@${SSH_HOST}"
+            ssh "${SSH_OPTS[@]}" "$TUJUAN" "mkdir -p ~/tugas-6"
+            scp "${SSH_OPTS[@]}" docker-compose.yml "$TUJUAN:tugas-6/"
+            printf '%s' "$GHCR_TOKEN" | ssh "${SSH_OPTS[@]}" "$TUJUAN" \
+              "docker login ghcr.io -u '${GITHUB_ACTOR}' --password-stdin"
+            ssh "${SSH_OPTS[@]}" "$TUJUAN" "set -e; cd ~/tugas-6
+              trap 'docker logout ghcr.io' EXIT
+              export GHCR_OWNER='${GHCR_OWNER}' IMAGE_TAG='${IMAGE_TAG}'
+              docker compose up -d --wait nilai
+              curl -fsS http://127.0.0.1:18082/health
+              docker compose up -d --wait kuis
+              curl -fsS http://127.0.0.1:18081/health"
           else
-            GHCR_OWNER="ghcr.io/${OWNER}" IMAGE_TAG="${SHA}" docker compose config -q
-            echo "Urutan rilis tervalidasi: nilai -> kuis (set SSH_HOST, SSH_USER, SSH_KEY di GitHub Secrets untuk eksekusi SSH langsung)."
+            echo "Mode penerapan: simulasi di runner (secrets SSH kosong)"
+            printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+            trap 'docker compose down' EXIT
+            docker compose up -d --wait nilai
+            curl -fsS http://127.0.0.1:18082/health
+            docker compose up -d --wait kuis
+            curl -fsS http://127.0.0.1:18081/health
           fi

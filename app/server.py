@@ -1,36 +1,50 @@
+import json
 import os
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-SLOT = os.environ.get("SLOT_NAME", "biru")
-VERSION = os.environ.get("APP_VERSION", "v1.0.0")
-HEALTH_MODE = os.environ.get("HEALTH_MODE", "200")
+PORT = int(os.environ.get("PORT", "18081"))
+SLOT_NAME = os.environ.get("SLOT_NAME", "biru")
+APP_VERSION = os.environ.get("APP_VERSION", "v1.0.0")
+HEALTH_MODE = int(os.environ.get("HEALTH_MODE", "200"))
+
 
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path == "/health":
-            code = 500 if HEALTH_MODE == "500" else 200
-            self.send_response(code)
+            status_code = HEALTH_MODE if HEALTH_MODE in (200, 500) else 200
+            body = json.dumps({
+                "status": "ok" if status_code == 200 else "error",
+                "service": "kuis",
+                "slot": SLOT_NAME,
+                "version": APP_VERSION,
+            }).encode()
+            self.send_response(status_code)
             self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
             self.end_headers()
-            body = f'{{"status":"{"error" if code==500 else "ok"}","slot":"{SLOT}","version":"{VERSION}"}}\n'
-            self.wfile.write(body.encode())
+            self.wfile.write(body)
             return
 
         if self.path == "/api/quiz":
+            body = json.dumps({
+                "quiz_id": 1,
+                "question": "2+2?",
+                "options": ["3", "4"],
+            }).encode()
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
             self.end_headers()
-            self.wfile.write(b'{"quiz_id":1,"question":"2+2?","options":["3","4"],"answer_code":422}\n')
+            self.wfile.write(body)
             return
 
-        self.send_response(200)
-        self.send_header("Content-Type", "text/plain")
+        self.send_response(404)
         self.end_headers()
-        self.wfile.write(f"aktif di slot={SLOT} versi={VERSION}\n".encode())
 
-    def log_message(self, format, *args):
-        return
+    def log_message(self, *args):
+        pass
+
 
 if __name__ == "__main__":
-    port = int(os.environ.get("PORT", "8081"))
-    HTTPServer(("127.0.0.1", port), Handler).serve_forever()
+    print(f"kuis server running on :{PORT} slot={SLOT_NAME} ver={APP_VERSION}", flush=True)
+    ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()

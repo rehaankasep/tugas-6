@@ -32,6 +32,17 @@
         group: "{{ deploy_user }}"
         mode: "0755"
 
+    - name: Siapkan upstream awal (slot aktif selanjutnya diatur rilis.sh)
+      ansible.builtin.copy:
+        dest: /etc/nginx/kuis-upstream.conf
+        owner: root
+        group: root
+        mode: "0644"
+        force: false
+        content: |
+          upstream kuis_aktif { server 127.0.0.1:8081; }
+      notify: Muat ulang Nginx
+
     - name: Terapkan konfigurasi slot Nginx (sumber kebenaran di repo)
       ansible.builtin.copy:
         dest: "{{ nginx_conf_path }}"
@@ -39,9 +50,23 @@
         group: root
         mode: "0644"
         content: |
+          include /etc/nginx/kuis-upstream.conf;
           server {
               listen 127.0.0.1:8080;
               location / {
-                  return 200 "kuis-biru aktif\n";
+                  proxy_pass http://kuis_aktif;
               }
           }
+      notify: Muat ulang Nginx
+
+    - name: Pastikan Nginx berjalan
+      ansible.builtin.service:
+        name: nginx
+        state: started
+        enabled: true
+
+  handlers:
+    - name: Muat ulang Nginx
+      ansible.builtin.service:
+        name: nginx
+        state: reloaded

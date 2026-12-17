@@ -1,80 +1,85 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-STATE_DIR="${STATE_DIR:-$HOME/.tugas6_state}"
+STATE_DIR="${HOME}/.tugas6_state"
 mkdir -p "$STATE_DIR"
-
-ACTIVE_FILE="$STATE_DIR/active_slot"
-PREV_FILE="$STATE_DIR/prev_slot"
-PORT_BIRU=8081
-PORT_HIJAU=8082
+ACTIVE_FILE="${STATE_DIR}/active_slot"
+PREV_FILE="${STATE_DIR}/prev_slot"
 
 if [ ! -f "$ACTIVE_FILE" ]; then
   echo "biru" > "$ACTIVE_FILE"
-  echo "biru" > "$PREV_FILE"
 fi
 
-stop_slot() {
-  local s="$1"
-  local pid_file="$STATE_DIR/${s}.pid"
-  if [ -f "$pid_file" ]; then
-    local pid
-    pid=$(cat "$pid_file")
-    kill "$pid" 2>/dev/null || true
-    rm -f "$pid_file"
+# NGINX_SWITCH=1 mengalihkan trafik Nginx (butuh sudo dan ansible/server.yml).
+NGINX_SWITCH="${NGINX_SWITCH:-0}"
+UPSTREAM_FILE="/etc/nginx/kuis-upstream.conf"
+
+port_slot() { [ "$1" = "biru" ] && echo "8081" || echo "8082"; }
+
+cek_sehat() {
+  curl -s -o /dev/null -w "%{http_code}" --max-time 3 "http://127.0.0.1:$1/health" || true
+}
+
+alihkan_nginx() {
+  [ "$NGINX_SWITCH" = "1" ] || return 0
+  local lama
+  lama=$(cat "$UPSTREAM_FILE")
+  echo "upstream kuis_aktif { server 127.0.0.1:$(port_slot "$1"); }" | sudo tee "$UPSTREAM_FILE" >/dev/null
+  if sudo nginx -t -q && sudo nginx -s reload; then
+    echo "Nginx dialihkan ke slot $1"
+  else
+    echo "$lama" | sudo tee "$UPSTREAM_FILE" >/dev/null
+    echo "GAGAL mengalihkan Nginx; konfigurasi lama dipulihkan." >&2
+    return 1
   fi
-  pkill -f "PORT=$([ "$s" = "biru" ] && echo "$PORT_BIRU" || echo "$PORT_HIJAU") .*server\.py" 2>/dev/null || true
-  sleep 0.3
-}
-
-start_slot() {
-  local s="$1"
-  local ver="$2"
-  local hmode="$3"
-  local port
-  [ "$s" = "biru" ] && port="$PORT_BIRU" || port="$PORT_HIJAU"
-
-  stop_slot "$s"
-  nohup env SLOT_NAME="$s" APP_VERSION="$ver" HEALTH_MODE="$hmode" PORT="$port" \
-    python3 "$PWD/app/server.py" > "$STATE_DIR/${s}.log" 2>&1 &
-  echo $! > "$STATE_DIR/${s}.pid"
-  sleep 0.5
-}
-
-check_health() {
-  local port="$1"
-  local code
-  code=$(curl -s -o /dev/null -w "%{http_code}" "http://127.0.0.1:${port}/health" || echo "000")
-  echo "Health check port ${port} -> HTTP ${code}"
-  [ "$code" = "200" ]
 }
 
 if [ "${1:-}" = "--balik" ]; then
-  cur=$(cat "$ACTIVE_FILE")
-  prev=$(cat "$PREV_FILE")
-  if [ "$cur" = "$prev" ]; then
-    prev=$([ "$cur" = "biru" ] && echo "hijau" || echo "biru")
+  CURRENT=$(cat "$ACTIVE_FILE")
+  TARGET=$([ "$CURRENT" = "biru" ] && echo "hijau" || echo "biru")
+  if [ -f "$PREV_FILE" ]; then
+    TARGET=$(cat "$PREV_FILE")
   fi
-  echo "$prev" > "$ACTIVE_FILE"
-  echo "Rollback selesai: slot aktif sekarang -> $prev"
+  if [ "$NGINX_SWITCH" = "1" ] && [ "$(cek_sehat "$(port_slot "$TARGET")")" != "200" ]; then
+    echo "Rollback dibatalkan: slot ${TARGET} tidak sehat."
+    exit 1
+  fi
+  alihkan_nginx "$TARGET"
+  echo "$CURRENT" > "$PREV_FILE"
+  echo "$TARGET" > "$ACTIVE_FILE"
+  echo "Rollback selesai: slot aktif sekarang -> $TARGET"
   exit 0
 fi
 
-VERSION="${1:-v1.1.0}"
-HEALTH_MODE="${2:-200}"
-cur=$(cat "$ACTIVE_FILE")
-target=$([ "$cur" = "biru" ] && echo "hijau" || echo "biru")
-target_port=$([ "$target" = "biru" ] && echo "$PORT_BIRU" || echo "$PORT_HIJAU")
+VERSION="${1:?Gunakan: ./scripts/rilis.sh <versi> [200|500] atau ./scripts/rilis.sh --balik}"
+MODE_SEHAT="${2:-200}"
+CURRENT=$(cat "$ACTIVE_FILE")
+TARGET=$([ "$CURRENT" = "biru" ] && echo "hijau" || echo "biru")
+PORT=$(port_slot "$TARGET")
 
-echo "Menyiapkan rilis versi=${VERSION} ke slot kosong=${target}..."
-start_slot "$target" "$VERSION" "$HEALTH_MODE"
+echo "Menyiapkan rilis versi=${VERSION} ke slot kosong=${TARGET}..."
 
-if ! check_health "$target_port"; then
-  echo "GAGAL sehat pada slot ${target}! Menghentikan slot ${target}; lalu lintas tetap di ${cur}."
-  stop_slot "$target"
+if [ -f "${STATE_DIR}/${TARGET}.pid" ]; then
+  OLD_PID=$(cat "${STATE_DIR}/${TARGET}.pid")
+  kill "$OLD_PID" 2>/dev/null || true
+fi
+
+HEALTH_MODE="$MODE_SEHAT" PORT="$PORT" SLOT_NAME="$TARGET" APP_VERSION="$VERSION" nohup python3 app/server.py > "${STATE_DIR}/${TARGET}.log" 2>&1 &
+NEW_PID=$!
+echo "$NEW_PID" > "${STATE_DIR}/${TARGET}.pid"
+sleep 0.6
+
+HTTP_CODE=$(cek_sehat "$PORT")
+echo "Health check port ${PORT} -> HTTP ${HTTP_CODE}"
+
+if [ "$HTTP_CODE" != "200" ]; then
+  kill "$NEW_PID" 2>/dev/null || true
+  rm -f "${STATE_DIR}/${TARGET}.pid"
+  echo "GAGAL sehat pada slot ${TARGET}! Menghentikan slot ${TARGET}; lalu lintas tetap di ${CURRENT}."
   exit 1
 fi
 
-echo "$cur" > "$PREV_FILE"
-echo "$target" > "$ACTIVE_FILE"
-echo "Rilis berhasil: slot aktif sekarang -> ${target} (versi=${VERSION})"
+alihkan_nginx "$TARGET"
+echo "$CURRENT" > "$PREV_FILE"
+echo "$TARGET" > "$ACTIVE_FILE"
+echo "Rilis berhasil: slot aktif sekarang -> ${TARGET} (versi=${VERSION})"

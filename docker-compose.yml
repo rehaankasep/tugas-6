@@ -9,7 +9,7 @@ services:
       HEALTH_MODE: "200"
       NILAI_CONTRACT_CODE: "422"
     ports:
-      - "18082:18082"
+      - "127.0.0.1:18082:18082"
     healthcheck:
       test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:18082/health', timeout=2)"]
       interval: 5s
@@ -29,7 +29,7 @@ services:
       APP_VERSION: ${IMAGE_TAG:-v1.0.0}
       HEALTH_MODE: "200"
     ports:
-      - "18081:18081"
+      - "127.0.0.1:18081:18081"
     healthcheck:
       test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:18081/health', timeout=2)"]
       interval: 5s
